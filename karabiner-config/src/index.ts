@@ -1,17 +1,51 @@
 import { execFileSync } from 'child_process'
+import { readFileSync, writeFileSync } from 'fs'
+import { homedir } from 'os'
+import { join } from 'path'
 import {
   ifApp,
+  ifDevice,
   ifVar,
   map,
   mapConsumerKey,
+  mapPointingButton,
   mapSimultaneous,
   rule,
   toSetVar,
   writeToProfile,
 } from 'karabiner.ts'
-import type { BasicManipulatorBuilder, FromKeyParam } from 'karabiner.ts'
+import type { BasicManipulatorBuilder, DeviceIdentifier, FromKeyParam } from 'karabiner.ts'
 
+const PROFILE = 'Default'
 const RETURN_APP_SWITCHER_VAR = 'return-app-switcher'
+
+const RIVAL_3_WIRELESS: DeviceIdentifier = {
+  is_pointing_device: true,
+  product_id: 6192,
+  vendor_id: 4152,
+}
+
+// Karabiner ignores mice unless "Modify events" is enabled for the device, and karabiner.ts
+// doesn't manage the profile's `devices` list. Must run before writeToProfile, which reads
+// karabiner.json and writes it back asynchronously.
+function enableModifyEvents(profileName: string, identifiers: DeviceIdentifier) {
+  const path = join(homedir(), '.config/karabiner/karabiner.json')
+  const config = JSON.parse(readFileSync(path, 'utf8'))
+  const profile = config.profiles.find((p) => p.name === profileName)
+  if (!profile) return // writeToProfile reports the missing profile
+
+  const devices = (profile.devices ??= [])
+  const sameDevice = (d) =>
+    Object.entries(identifiers).every(([key, value]) => d.identifiers?.[key] === value)
+  const device = devices.find(sameDevice)
+  if (device?.ignore === false) return
+
+  if (device) device.ignore = false
+  else devices.push({ identifiers, ignore: false })
+  writeFileSync(path, JSON.stringify(config, null, 2))
+}
+
+enableModifyEvents(PROFILE, RIVAL_3_WIRELESS)
 
 type AppLauncher = {
   key: FromKeyParam
@@ -49,7 +83,7 @@ const SPOTIFY_PLAY_PAUSE =
   ' || /usr/bin/osascript -e \'display notification "Spotify probably updated in the background. Restart it." with title "Spotify play/pause failed"\''
 
 // Update karabiner.json
-writeToProfile('Default', [
+writeToProfile(PROFILE, [
   rule('Toggle Spotify play/pause').manipulators([
     map('f8').to$(SPOTIFY_PLAY_PAUSE),
     mapConsumerKey('play_or_pause').to$(SPOTIFY_PLAY_PAUSE),
@@ -129,6 +163,12 @@ writeToProfile('Default', [
     map('x')
       .to('x', 'left_command')
       .condition(ifVar('multitouch_extension_finger_count_total', 1)),
+  ]),
+
+  // Back/forward side buttons, which are easy to press by accident on this mouse.
+  rule('Disable Rival 3 Wireless side buttons', ifDevice(RIVAL_3_WIRELESS)).manipulators([
+    mapPointingButton('button4', { optional: 'any' }).toNone(),
+    mapPointingButton('button5', { optional: 'any' }).toNone(),
   ]),
 ], {
   'basic.to_delayed_action_delay_milliseconds': 110,
